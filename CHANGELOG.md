@@ -31,6 +31,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Split diffs show both sides at once and keep unchanged lines aligned after
+  insertions and deletions of different lengths.
 - File patches preserve renames, literal paths and edits resembling diff headers.
   Failed patches can be retried without fetching the file list again.
 - Compare loads refs on direct visits, clears stale results after failures and

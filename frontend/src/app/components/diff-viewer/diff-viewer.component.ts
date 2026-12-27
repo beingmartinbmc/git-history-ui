@@ -315,6 +315,7 @@ interface SideLine {
       }
       .line {
         display: grid;
+        height: 19px; /* Empty split rows must occupy one virtual-scroll item too. */
         grid-template-columns: 48px 48px 14px 1fr;
         align-items: baseline;
         padding: 0 0.6rem;
@@ -381,18 +382,15 @@ interface SideLine {
       .split {
         flex: 1;
         display: grid;
-        grid-template-columns: 1fr 1px 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         grid-template-rows: minmax(0, 1fr);
         min-height: 0;
         overflow: hidden;
       }
-      .split::before {
-        content: '';
-        grid-column: 2;
-        background: var(--border-soft);
+      .split .side + .side {
+        border-left: 1px solid var(--border-soft);
       }
       .split .side {
-        width: 100%;
         min-width: 0;
         min-height: 0;
         height: 100%;

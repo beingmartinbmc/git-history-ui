@@ -68,6 +68,28 @@ describe('DiffViewerComponent', () => {
     expect(getComputedStyle(viewport).lineHeight).toBe('19px');
   });
 
+  it('shows both split panes in one row and aligns context after unmatched edits', async () => {
+    const fixture = create(diffFile('@@ -1,3 +1,2 @@\n-old\n-gone\n+new\n shared'));
+    fixture.nativeElement.style.height = '400px';
+    fixture.componentInstance.mode.set('split');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const split: HTMLElement = fixture.nativeElement.querySelector('.split');
+    const [left, right] = Array.from(split.querySelectorAll<HTMLElement>('.side'));
+    const before = left.getBoundingClientRect();
+    const after = right.getBoundingClientRect();
+    expect(before.width).toBeGreaterThan(0);
+    expect(after.width).toBeCloseTo(before.width, 0);
+    expect(before.top).toBe(after.top);
+    expect(before.right).toBeLessThanOrEqual(after.left);
+    expect(after.right).toBeLessThanOrEqual(split.getBoundingClientRect().right);
+    expect(right.querySelector('.empty')?.getBoundingClientRect().height).toBe(19);
+    expect(left.querySelector('.line:last-child')?.getBoundingClientRect().top).toBe(
+      right.querySelector('.line:last-child')?.getBoundingClientRect().top,
+    );
+  });
+
   it('aligns uneven edits with empty cells and highlights only the changed words safely', () => {
     const viewer = create(
       diffFile('@@ -1,3 +1,2 @@\n-<b>old</b>\n-gone\n+<b>new</b>\n shared'),
