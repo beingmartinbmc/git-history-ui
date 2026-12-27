@@ -57,15 +57,14 @@ frontend/
    enforce formatting on commit (via the pre-commit hook).
 
 3. **Write tests.** The Jest config requires 93% statements, 80% branches,
-   92% functions, and 95% lines for coverage runs. CI also runs an explicit
-   90% statements/functions/lines gate. Add tests in `src/__tests__/` for any
-   new backend logic.
+   92% functions, and 95% lines for coverage runs. CI enforces those thresholds on Node
+   20, 22 and 24. Add tests in `src/__tests__/` for any new backend logic.
 
 4. **Run checks locally** before pushing:
 
    ```bash
    npm run lint          # ESLint
-   npm run typecheck     # tsc --noEmit
+   npm run build         # TypeScript checks, compiled CLI and production UI
    npm test              # Node extension/Action tests, extension checker, Jest
    npm run test:frontend # Karma + Jasmine (frontend)
    npm run test:coverage # Jest coverage using the configured thresholds

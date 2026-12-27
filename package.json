@@ -61,7 +61,7 @@
     "copy-frontend": "node -e \"const fs = require('fs'); fs.rmSync('build/frontend', { recursive: true, force: true }); fs.cpSync('frontend/dist/frontend/browser', 'build/frontend', { recursive: true })\"",
     "prepare": "husky",
     "postinstall": "node scripts/check-native.js",
-    "prepublishOnly": "npm run clean && npm run lint && npm run typecheck && npm run format:check && npm run audit:prod && npm run audit:frontend:prod && npm run build && npm test -- --ci --coverage && npm run test:frontend && npm run smoke:action"
+    "prepublishOnly": "npm run clean && npm run lint && npm run format:check && npm run audit:prod && npm run audit:frontend:prod && npm run build && npm test -- --ci --coverage && npm run test:frontend && npm run smoke:action"
   },
   "keywords": [
     "git",

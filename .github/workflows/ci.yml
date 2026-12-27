@@ -34,25 +34,18 @@ jobs:
             frontend/package-lock.json
 
       - name: Install backend deps
-        run: npm ci
+        run: npm ci --no-audit
 
       - name: Install frontend deps
-        run: npm ci --prefix frontend
+        run: npm ci --prefix frontend --no-audit
 
-      - name: Audit production dependencies
-        run: npm run audit:prod
-
-      - name: Audit frontend production dependencies
-        run: npm run audit:frontend:prod
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Format
-        run: npm run format:check
-
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Check both production dependency trees, lint and formatting
+        if: matrix.node == '24'
+        run: |
+          npm run audit:prod
+          npm run audit:frontend:prod
+          npm run lint
+          npm run format:check
 
       - name: Build CLI and UI before integration tests
         run: npm run build
@@ -61,7 +54,7 @@ jobs:
         run: npm test -- --ci --coverage
 
       - name: Test (frontend)
-        run: npm run --prefix frontend test -- --watch=false --browsers=ChromeHeadless
+        run: npm run test:frontend
 
       - name: Smoke PR impact action logic
         run: npm run smoke:action
@@ -86,10 +79,7 @@ jobs:
           cache: npm
 
       - name: Install deps
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
+        run: npm ci --no-audit
 
       - name: Build backend
         run: npm run build:backend
@@ -100,7 +90,6 @@ jobs:
   docker:
     name: Build Docker image
     runs-on: ubuntu-latest
-    needs: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

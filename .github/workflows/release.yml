@@ -34,27 +34,15 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm ci
-          npm ci --prefix frontend
+          npm ci --no-audit
+          npm ci --prefix frontend --no-audit
 
-      - name: Audit production dependencies
-        run: |
-          npm run audit:prod
-          npm run audit:frontend:prod
-
-      - name: Lint, typecheck, build and test
-        run: |
-          npm run lint
-          npm run typecheck
-          npm run format:check
-          npm run build
-          npm test -- --ci --coverage
-          npm run --prefix frontend test -- --watch=false --browsers=ChromeHeadless
+      - name: Run the same audits, checks, build and tests as a local release
+        run: npm run prepublishOnly
 
       - name: Smoke test the built package
         id: smoke
         run: |
-          npm run smoke:action
           package="$(bash scripts/smoke-pack.sh)"
           echo "package=$package" >> "$GITHUB_OUTPUT"
 
@@ -70,7 +58,7 @@ jobs:
             dist/extension/*.sha256
           if-no-files-found: error
 
-      # Publish last so a packaging or upload failure never leaves npm ahead of the GitHub release.
+      # Verify the extension upload before publishing the tested CLI package.
       # It ships the tarball the smoke test installed, not a fresh pack of the tree.
       # npm trusted publishing authenticates through this job's OIDC token (id-token: write),
       # so there is no long-lived npm token; npmjs.com must trust beingmartinbmc/git-history-ui release.yml.
