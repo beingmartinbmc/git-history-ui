@@ -45,6 +45,18 @@ describe('HomeShellComponent mobile navigation', () => {
     fixture.detectChanges();
   });
 
+  it('releases the graph while keeping selection and the list instance', () => {
+    const list = fixture.nativeElement.querySelector('app-commit-list');
+    state.graphVisible.set(false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-commit-graph')).toBeNull();
+    expect(fixture.nativeElement.querySelector('app-commit-list')).toBe(list);
+    state.graphVisible.set(true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('app-commit-graph')).toBeTruthy();
+    expect(state.selectedHash()).toBe('a111111');
+  });
+
   it('starts on the list, opens details, and restores selected-row focus on Back', fakeAsync(() => {
     const listPane = fixture.nativeElement.querySelector('.pane.list') as HTMLElement;
     const detailPane = fixture.nativeElement.querySelector('.pane.detail') as HTMLElement;

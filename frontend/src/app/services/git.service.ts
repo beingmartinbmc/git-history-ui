@@ -90,6 +90,13 @@ export class GitService {
     );
   }
 
+  searchCode(params: Record<string, string>) {
+    return this.http.get<{ commits: Commit[]; page: number; hasNext: boolean }>(
+      `${this.base}/pickaxe`,
+      { params },
+    );
+  }
+
   getSnapshot(atIso: string): Observable<SnapshotResponse> {
     const params = new HttpParams().set('at', atIso);
     return this.timelineCache.get(
@@ -104,7 +111,7 @@ export class GitService {
     return this.timelineCache.get(
       `range:${from}:${to}`,
       () => this.http.get<DiffFile[]>(`${this.base}/diff`, { params }),
-      TTL.IMMUTABLE,
+      rangeTtl(from, to),
     );
   }
 
@@ -337,15 +344,13 @@ export class GitService {
     });
   }
 
-  // Lazy range diff: file list only. Cached like the timeline diff; only a pinned range
-  // (full SHAs / HEAD) stays fresh for IMMUTABLE, branch and tag names can move.
+  // The list is shared across Compare and Timeline.
   getRangeDiffFiles(from: string, to: string): Observable<DiffFilesResponse> {
     const params = new HttpParams().set('from', from).set('to', to);
-    const pinned = /^([0-9a-f]{40}|HEAD)$/i;
     return this.timelineCache.get(
       `range-files:${from}:${to}`,
       () => this.http.get<DiffFilesResponse>(`${this.base}/range-diff/files`, { params }),
-      pinned.test(from) && pinned.test(to) ? TTL.IMMUTABLE : TTL.SHORT,
+      rangeTtl(from, to),
     );
   }
 
@@ -431,4 +436,10 @@ function streamError(event: Event): Error {
     }
   }
   return new Error('Failed to load commits.');
+}
+
+function rangeTtl(from: string, to: string): number {
+  // HEAD, branches and tags can all move. Only full object IDs pin a range.
+  const hash = /^[0-9a-f]{40}$/i;
+  return hash.test(from) && hash.test(to) ? TTL.IMMUTABLE : TTL.SHORT;
 }

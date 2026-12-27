@@ -2,11 +2,13 @@ import { CommonModule, DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   OnDestroy,
   computed,
   inject,
   signal,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { IndexStatus } from '../../models/git.models';
 import { GitService } from '../../services/git.service';
 
@@ -28,6 +30,7 @@ import { GitService } from '../../services/git.service';
         <button
           class="btn btn-ghost"
           type="button"
+          *ngIf="!s.running"
           (click)="build()"
           [disabled]="busy() || s.running"
         >
@@ -36,6 +39,7 @@ import { GitService } from '../../services/git.service';
         <button
           class="btn btn-ghost"
           type="button"
+          *ngIf="!s.running && s.total"
           (click)="rebuild()"
           [disabled]="busy() || s.running"
         >
@@ -44,6 +48,7 @@ import { GitService } from '../../services/git.service';
         <button
           class="btn btn-ghost"
           type="button"
+          *ngIf="s.running"
           (click)="cancel()"
           [disabled]="busy() || !s.running"
         >
@@ -55,20 +60,14 @@ import { GitService } from '../../services/git.service';
   styles: [
     `
       .index-card {
-        position: fixed;
-        right: 1rem;
-        bottom: 3.75rem;
-        z-index: 70;
         display: flex;
-        gap: 0.75rem;
         align-items: center;
-        max-width: min(560px, calc(100% - 2rem));
-        padding: 0.55rem 0.7rem;
-        border: 1px solid var(--border-soft);
-        border-radius: var(--radius-md);
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.2rem 1rem;
+        border-top: 1px solid var(--border-soft);
         background: var(--bg-elevated);
         color: var(--fg-secondary);
-        box-shadow: var(--shadow-md);
         font-size: 12px;
       }
       .main {
@@ -79,10 +78,12 @@ import { GitService } from '../../services/git.service';
       }
       .main div {
         display: flex;
-        flex-direction: column;
+        align-items: baseline;
+        gap: 0.75rem;
         min-width: 0;
       }
       strong {
+        white-space: nowrap;
         color: var(--fg-primary);
         font-weight: 600;
       }
@@ -127,18 +128,24 @@ import { GitService } from '../../services/git.service';
       }
       @media (max-width: 760px) {
         .index-card {
-          left: 1rem;
-          right: 1rem;
-          justify-content: space-between;
+          padding: 0.25rem 0.5rem;
         }
-        .actions .btn:first-child {
-          display: none;
+        .main div {
+          flex-direction: column;
+          gap: 0;
+        }
+        .main div span {
+          max-width: 100%;
+        }
+        strong {
+          white-space: normal;
         }
       }
     `,
   ],
 })
 export class IndexStatusComponent implements OnDestroy {
+  private destroyRef = inject(DestroyRef);
   private git = inject(GitService);
   private doc = inject(DOCUMENT);
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -193,28 +200,34 @@ export class IndexStatusComponent implements OnDestroy {
 
   private refresh(): void {
     if (this.doc.visibilityState === 'hidden') return;
-    this.git.getIndexStatus().subscribe({
-      next: (s) => {
-        this.status.set(s);
-        if (s.running) this.schedule(1000);
-      },
-      error: () => this.clearTimer(),
-    });
+    this.git
+      .getIndexStatus()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (s) => {
+          this.status.set(s);
+          if (s.running) this.schedule(1000);
+        },
+        error: () => this.clearTimer(),
+      });
   }
 
   private run(action: () => import('rxjs').Observable<IndexStatus>): void {
     this.busy.set(true);
-    action().subscribe({
-      next: (s) => this.status.set(s),
-      error: () => {
-        this.busy.set(false);
-        this.refresh();
-      },
-      complete: () => {
-        this.busy.set(false);
-        this.refresh();
-      },
-    });
+    action()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (s) => this.status.set(s),
+        error: () => {
+          this.busy.set(false);
+          this.refresh();
+        },
+        complete: () => {
+          if (this.destroyRef.destroyed) return;
+          this.busy.set(false);
+          this.refresh();
+        },
+      });
   }
 
   private schedule(ms: number): void {

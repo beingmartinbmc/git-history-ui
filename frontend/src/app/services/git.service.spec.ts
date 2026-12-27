@@ -26,6 +26,22 @@ describe('GitService', () => {
     });
   });
 
+  it('expires moving HEAD and branch ranges but reuses immutable pairs', fakeAsync(() => {
+    const from = 'a'.repeat(40);
+    const targets = ['HEAD', 'topic', 'b'.repeat(40)];
+    const load = (to: string) => service.getRangeDiffFiles(from, to).subscribe();
+    const respond = (to: string) =>
+      http
+        .expectOne((r) => r.params.get('to') === to)
+        .flush({ files: [], totalLines: 0, isLarge: false });
+    targets.forEach(load);
+    targets.forEach(respond);
+    tick(16000);
+    targets.forEach(load);
+    respond('HEAD');
+    respond('topic');
+  }));
+
   it('loads repository identity and portable report contracts', () => {
     service.getRepository().subscribe();
     http.expectOne('/api/repository').flush({

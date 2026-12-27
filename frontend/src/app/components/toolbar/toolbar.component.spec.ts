@@ -24,6 +24,21 @@ describe('ToolbarComponent', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
+  it('clears a pending search without restoring it after the debounce', fakeAsync(() => {
+    component.onSearchInput('stale');
+    component.clearFilters();
+    tick(300);
+    expect(state.filters().search).toBeUndefined();
+    expect(component.searchValue()).toBe('');
+  }));
+
+  it('hides History filters on other views but keeps repository navigation', () => {
+    fixture.componentRef.setInput('history', false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#toolbar-filters')).toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/code"]')).toBeTruthy();
+  });
+
   it('prioritizes local branches over remote branches', () => {
     state.branches.set(['origin/main', 'feature/ui-refresh', 'origin/feature/ui-refresh']);
 

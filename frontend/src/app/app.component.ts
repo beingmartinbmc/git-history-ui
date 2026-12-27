@@ -11,7 +11,16 @@ import {
   untracked,
 } from '@angular/core';
 import { ActivatedRoute, NavigationEnd, ParamMap, Router, RouterOutlet } from '@angular/router';
-import { catchError, distinctUntilChanged, filter, map, of, startWith, switchMap } from 'rxjs';
+import {
+  Subscription,
+  catchError,
+  distinctUntilChanged,
+  filter,
+  map,
+  of,
+  startWith,
+  switchMap,
+} from 'rxjs';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { CommandPaletteComponent } from './components/command-palette/command-palette.component';
 import { IndexStatusComponent } from './components/index-status/index-status.component';
@@ -34,7 +43,7 @@ import { UiStateService } from './services/ui-state.service';
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-toolbar />
+    <app-toolbar [history]="historyActive()" />
 
     <div class="status-bar" *ngIf="historyActive() && state.error() as err">
       <span>{{ err }}</span>
@@ -169,6 +178,7 @@ export class AppComponent {
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);
   private reload = signal(0);
+  private moreSub?: Subscription;
   private queryHydrated = signal(false);
   private latestQueryParams: ParamMap | null = null;
 
@@ -212,6 +222,8 @@ export class AppComponent {
     this.commitsResp = toSignal(
       toObservable(request).pipe(
         switchMap(({ active, filters: f, mode }) => {
+          this.moreSub?.unsubscribe();
+          this.state.loadingMore.set(false);
           if (!active) {
             this.state.loading.set(false);
             return of(null);
@@ -325,7 +337,10 @@ export class AppComponent {
     const previous = this.state.selectedHash();
     const hash = this.state.hydrateQuery(params);
     // Our own URL echo carries the current selection; re-resolving it would reopen the mobile detail.
-    if (hash !== previous) this.pendingSharedCommit.set(hash);
+    if (hash !== previous || hash !== untracked(() => this.pendingSharedCommit())) {
+      this.pendingSharedCommit.set(hash !== previous ? hash : null);
+      this.loadingSharedCommit.set(null);
+    }
     this.queryHydrated.set(true);
   }
 
@@ -339,7 +354,13 @@ export class AppComponent {
   }
 
   loadMore() {
-    if (!this.historyActive() || this.state.loadingMore() || !this.state.hasNext()) return;
+    if (
+      !this.historyActive() ||
+      this.state.loading() ||
+      this.state.loadingMore() ||
+      !this.state.hasNext()
+    )
+      return;
     this.state.loadingMore.set(true);
     const nextPage = this.state.page() + 1;
     const filters = this.state.filters();
@@ -349,13 +370,13 @@ export class AppComponent {
       this.state.searchMode() === 'nl' && search
         ? this.git.naturalLanguage(filters.search || '', { ...filters, page: nextPage })
         : this.git.getCommits({ ...filters, page: nextPage });
-    next$.subscribe({
+    this.moreSub = next$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (resp) => {
         if (this.state.filters() !== filters) {
           this.state.loadingMore.set(false);
           return;
         }
-        const existing = new Set(this.state.commits().map((c) => c.hash));
+        const existing = this.state.commitIndex();
         const fresh = resp.commits.filter((c) => !existing.has(c.hash));
         this.state.commits.update((prev) => [...prev, ...fresh]);
         this.state.page.set(resp.page);
@@ -404,21 +425,26 @@ export class AppComponent {
   private loadSharedCommit(hash: string) {
     if (this.loadingSharedCommit() === hash) return;
     this.loadingSharedCommit.set(hash);
-    this.git.getCommit(hash).subscribe({
-      next: (commit) => {
-        this.state.commits.update((commits) =>
-          commits.some((c) => c.hash === commit.hash) ? commits : [commit, ...commits],
-        );
-        this.state.selectHash(commit.hash);
-        this.pendingSharedCommit.set(null);
-        this.loadingSharedCommit.set(null);
-      },
-      error: () => {
-        this.state.error.set(`Shared commit not found: ${hash}`);
-        this.pendingSharedCommit.set(null);
-        this.loadingSharedCommit.set(null);
-      },
-    });
+    this.git
+      .getCommit(hash)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (commit) => {
+          if (this.pendingSharedCommit() !== hash || this.state.selectedHash() !== hash) return;
+          this.state.commits.update((commits) =>
+            commits.some((c) => c.hash === commit.hash) ? commits : [commit, ...commits],
+          );
+          this.state.selectHash(commit.hash);
+          this.pendingSharedCommit.set(null);
+          this.loadingSharedCommit.set(null);
+        },
+        error: () => {
+          if (this.pendingSharedCommit() !== hash || this.state.selectedHash() !== hash) return;
+          this.state.error.set(`Shared commit not found: ${hash}`);
+          this.pendingSharedCommit.set(null);
+          this.loadingSharedCommit.set(null);
+        },
+      });
   }
 }
 

@@ -18,8 +18,8 @@ import { UiStateService } from '../../services/ui-state.service';
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <main class="layout">
-      <aside class="pane graph">
+    <main class="layout" [class.no-graph]="!state.graphVisible()">
+      <aside *ngIf="state.graphVisible()" class="pane graph">
         <app-commit-graph />
       </aside>
       <section class="pane list" [class.mobile-detail-open]="state.mobileDetailOpen()">
@@ -50,11 +50,14 @@ import { UiStateService } from '../../services/ui-state.service';
       .layout {
         height: 100%;
         display: grid;
-        grid-template-columns: minmax(240px, 320px) minmax(340px, 430px) minmax(0, 1fr);
+        grid-template-columns: clamp(210px, 19vw, 320px) clamp(305px, 26vw, 430px) minmax(0, 1fr);
         gap: 0.75rem;
         padding: 0.75rem;
         min-height: 0;
         background: transparent;
+      }
+      .no-graph {
+        grid-template-columns: clamp(305px, 28vw, 430px) minmax(0, 1fr);
       }
       .pane {
         min-width: 0;

@@ -8,6 +8,11 @@ export const routes: Routes = [
     pathMatch: 'full',
   },
   {
+    path: 'code',
+    loadComponent: () =>
+      import('./components/code-search/code-search.component').then((m) => m.CodeSearchComponent),
+  },
+  {
     path: 'timeline',
     loadComponent: () =>
       import('./components/timeline/timeline.component').then((m) => m.TimelineComponent),

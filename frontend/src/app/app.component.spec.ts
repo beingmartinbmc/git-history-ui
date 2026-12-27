@@ -1,7 +1,7 @@
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { convertToParamMap, ActivatedRoute, provideRouter, Router } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, Subject, of } from 'rxjs';
 import { AppComponent } from './app.component';
 import { Commit, NlSearchResponse, PaginatedCommits } from './models/git.models';
 import { GitService } from './services/git.service';
@@ -248,6 +248,43 @@ describe('AppComponent deep links', () => {
     );
     expect(git.naturalLanguage).not.toHaveBeenCalled();
     expect(state.commits().map((c) => c.hash)).toEqual(['c1', 'c2']);
+  }));
+
+  it('cancels pagination on a first-page retry, even when filters are unchanged', fakeAsync(() => {
+    const pending = new Subject<PaginatedCommits>();
+    git.streamCommits.and.returnValue(of({ ...page([commit('aa11', 'one')]), hasNext: true }));
+    git.getCommits.and.returnValue(pending);
+    fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    tick();
+    fixture.componentInstance.loadMore();
+    fixture.componentInstance.loadMore();
+    expect(git.getCommits).toHaveBeenCalledTimes(1);
+    fixture.componentInstance.retryCommits();
+    fixture.detectChanges();
+    tick();
+    expect(pending.observed).toBeFalse();
+    expect(state.loadingMore()).toBeFalse();
+    expect(state.page()).toBe(1);
+  }));
+
+  it('ignores an old deep link response after a newer selection', fakeAsync(() => {
+    const pending = new Subject<Commit>();
+    git.getCommit.and.returnValue(pending);
+    git.streamCommits.and.returnValue(of(page([commit('bbbb', 'current')])));
+    queryParams.next(convertToParamMap({ commit: 'aaaa' }));
+    fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    tick();
+    expect(git.getCommit).toHaveBeenCalledWith('aaaa');
+    queryParams.next(convertToParamMap({ commit: 'bbbb' }));
+    pending.next(commit('aaaa', 'stale'));
+    pending.error(new Error('old'));
+    fixture.detectChanges();
+    tick();
+    expect(state.selectedHash()).toBe('bbbb');
+    expect(state.commits().length).toBe(1);
+    expect(state.error()).toBeNull();
   }));
 
   function page(commits: Commit[]): PaginatedCommits {

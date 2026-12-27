@@ -9,6 +9,7 @@ import {
   computed,
   effect,
   inject,
+  input,
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -31,18 +32,24 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         <span class="brand-mark" aria-hidden="true">⎇</span>
         <div class="brand-text">
           <span class="brand-title">Git History</span>
-          <span class="brand-sub" *ngIf="totalLabel() as t">{{ t }}</span>
+          <span class="brand-sub" *ngIf="history() && totalLabel() as t">{{ t }}</span>
         </div>
       </div>
 
-      <nav class="nav">
+      <nav class="nav" aria-label="Repository views">
         <a
           routerLink="/"
           routerLinkActive="active"
           ariaCurrentWhenActive="page"
-          [routerLinkActiveOptions]="{ exact: true }"
+          [routerLinkActiveOptions]="{
+            paths: 'exact',
+            queryParams: 'ignored',
+            matrixParams: 'ignored',
+            fragment: 'ignored',
+          }"
           >History</a
         >
+        <a routerLink="/code" routerLinkActive="active" ariaCurrentWhenActive="page">Code search</a>
         <a routerLink="/timeline" routerLinkActive="active" ariaCurrentWhenActive="page"
           >Timeline</a
         >
@@ -54,7 +61,12 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         <a routerLink="/stash" routerLinkActive="active" ariaCurrentWhenActive="page">Stash</a>
       </nav>
 
-      <div class="filters" id="toolbar-filters" [class.sheet-open]="filtersOpen()">
+      <div
+        *ngIf="history()"
+        class="filters"
+        id="toolbar-filters"
+        [class.sheet-open]="filtersOpen()"
+      >
         <label class="search" [class.search-nl]="state.searchMode() === 'nl'">
           <button
             type="button"
@@ -93,7 +105,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
           (ngModelChange)="onBranch($event)"
           aria-label="Filter by branch"
         >
-          <option value="">All branches</option>
+          <option value="">Current branch</option>
           <option *ngFor="let b of branchOptions()" [value]="b">{{ shortBranch(b) }}</option>
         </select>
 
@@ -150,6 +162,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         </select>
         <button
           type="button"
+          *ngIf="history()"
           class="btn btn-ghost filters-toggle"
           (click)="filtersOpen.set(!filtersOpen())"
           [attr.aria-expanded]="filtersOpen()"
@@ -159,13 +172,24 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         </button>
         <button
           class="btn btn-ghost clear-filters"
-          *ngIf="activeFilterCount()"
+          *ngIf="history() && activeFilterCount()"
           (click)="clearFilters()"
           title="Clear active filters"
         >
           Clear {{ activeFilterCount() }}
         </button>
         <button
+          *ngIf="history()"
+          type="button"
+          class="btn btn-ghost view-toggle graph-toggle"
+          [attr.aria-pressed]="state.graphVisible()"
+          title="Toggle the commit graph"
+          (click)="state.graphVisible.set(!state.graphVisible())"
+        >
+          Graph
+        </button>
+        <button
+          *ngIf="history()"
           class="btn btn-ghost view-toggle"
           (click)="toggleViewMode()"
           [title]="viewModeTooltip()"
@@ -174,6 +198,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
           {{ state.viewMode() === 'grouped' ? 'Grouped' : 'Flat' }}
         </button>
         <button
+          *ngIf="history()"
           class="btn btn-ghost view-toggle"
           (click)="exportCommits()"
           [disabled]="exporting()"
@@ -221,7 +246,10 @@ import { downloadBlob, isTyping } from '../../utils/dom';
             aria-hidden="true"
           >
             <path
-              fill="currentColor"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
               d="M12 4V2m0 20v-2m8-8h2M2 12h2m13.66-6.34 1.42-1.42M4.92 19.08l1.42-1.42m0-11.32L4.92 4.92m14.16 14.16-1.42-1.42M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z"
             />
           </svg>
@@ -254,7 +282,10 @@ import { downloadBlob, isTyping } from '../../utils/dom';
       </div>
     </header>
 
-    <div class="nl-chips" *ngIf="state.searchMode() === 'nl' && state.nlInterpretation() as q">
+    <div
+      class="nl-chips"
+      *ngIf="history() && state.searchMode() === 'nl' && state.nlInterpretation() as q"
+    >
       <span class="chip-label">Interpreted as</span>
       <span class="chip" *ngIf="q.author">author: {{ q.author }}</span>
       <span class="chip" *ngIf="q.since">since: {{ q.since }}</span>
@@ -265,7 +296,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
       >
     </div>
 
-    <div class="filter-chips" *ngIf="activeFilterCount()">
+    <div class="filter-chips" *ngIf="history() && activeFilterCount()">
       <span class="chip-label">Active filters</span>
       <button
         class="chip active"
@@ -336,8 +367,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
       }
       .toolbar {
         display: grid;
-        /* brand | nav | filters (flexes) | actions */
-        grid-template-columns: auto auto minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr) auto;
         align-items: center;
         column-gap: 0.75rem;
         row-gap: 0.4rem;
@@ -379,7 +409,10 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         gap: 0.4rem;
         align-items: center;
         min-width: 0;
-        justify-content: flex-end;
+        grid-row: 2;
+        grid-column: 1 / -1;
+        border-top: 1px solid var(--border-soft);
+        padding-top: 0.55rem;
       }
       .filters > * {
         min-width: 0;
@@ -392,7 +425,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         gap: 0.35rem;
         flex: 1 1 220px;
         min-width: 0;
-        max-width: 360px;
+        border-radius: var(--radius-md);
         padding: 0 0.55rem;
         background: linear-gradient(
           180deg,
@@ -400,7 +433,6 @@ import { downloadBlob, isTyping } from '../../utils/dom';
           var(--bg-surface)
         );
         border: 1px solid var(--border-soft);
-        border-radius: 999px;
         color: var(--fg-muted);
       }
       .search:focus-within {
@@ -408,6 +440,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         box-shadow: 0 0 0 3px var(--accent-ring);
       }
       .search-input {
+        min-width: 0;
         flex: 1;
         border: 0;
         outline: 0;
@@ -431,13 +464,13 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         font-size: 12px;
       }
       .filters .select {
-        max-width: 9.5rem;
+        width: 10rem;
       }
       .filters .select.author {
-        max-width: 8.5rem;
+        width: 10rem;
       }
       .filters .input.file {
-        width: 9rem;
+        width: 11rem;
       }
 
       .actions {
@@ -452,6 +485,9 @@ import { downloadBlob, isTyping } from '../../utils/dom';
 
       .nav {
         display: flex;
+        min-width: 0;
+        overflow-x: auto;
+        white-space: nowrap;
         gap: 0.15rem;
         padding: 0;
       }
@@ -470,7 +506,7 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         color: var(--fg-primary);
       }
       .nav a.active {
-        background: var(--bg-elevated);
+        background: var(--bg-selected);
         color: var(--accent);
         font-weight: 600;
       }
@@ -575,58 +611,85 @@ import { downloadBlob, isTyping } from '../../utils/dom';
         color: var(--fg-secondary);
       }
 
-      /* Responsive: drop secondary controls before things wrap awkwardly. */
       .filters-toggle {
         display: none;
-        font-size: 11px;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        padding: 0.35rem 0.6rem;
       }
-      .filters.sheet-open {
-        flex-wrap: wrap;
-      }
-      @media (max-width: 1280px) {
-        .filters-toggle {
-          display: inline-flex;
-        }
-        .filters:not(.sheet-open) .input.file {
-          display: none;
-        }
+      .graph-toggle[aria-pressed='true'] {
+        background: var(--accent-soft);
+        color: var(--accent);
       }
       @media (max-width: 1100px) {
-        .filters:not(.sheet-open) .date {
+        .graph-toggle {
           display: none;
         }
-        .search {
-          max-width: 280px;
-        }
       }
-      @media (max-width: 900px) {
+      @media (max-width: 1200px) {
         .toolbar {
-          grid-template-columns: auto minmax(0, 1fr) auto;
-          row-gap: 0.5rem;
+          grid-template-columns: minmax(0, 1fr) auto;
         }
         .nav {
           grid-column: 1 / -1;
-          order: 5;
+          grid-row: 2;
         }
-        .filters:not(.sheet-open) .select {
+        .filters {
+          grid-row: 3;
+        }
+        .filters-toggle {
+          display: inline-flex;
+        }
+        .filters:not(.sheet-open) .input {
           display: none;
         }
         .filters.sheet-open {
-          grid-column: 1 / -1;
-          order: 6;
-          justify-content: flex-start;
+          flex-wrap: wrap;
         }
-        .star-link {
+      }
+      @media (max-width: 720px) {
+        .toolbar {
+          padding: 0.5rem;
+          column-gap: 0.3rem;
+        }
+        .nav a {
+          padding: 0.45rem 0.55rem;
+        }
+        .actions {
+          flex-wrap: wrap;
+          justify-content: flex-end;
+        }
+        .brand-text,
+        .star-link,
+        .filters:not(.sheet-open) .select {
           display: none;
+        }
+        .brand {
+          align-self: start;
+        }
+        .filters.sheet-open {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .filters.sheet-open > * {
+          width: 100%;
+        }
+        .search,
+        .file {
+          grid-column: 1 / -1;
+        }
+        .repo-switch {
+          max-width: 7rem;
+        }
+        .actions .btn {
+          padding: 0.35rem;
+        }
+        .actions .btn-icon {
+          width: 28px;
         }
       }
     `,
   ],
 })
 export class ToolbarComponent implements OnDestroy {
+  readonly history = input(true);
   state = inject(UiStateService);
   theme = inject(ThemeService);
   private git = inject(GitService);
@@ -650,7 +713,7 @@ export class ToolbarComponent implements OnDestroy {
   searchPlaceholder = computed(() =>
     this.state.searchMode() === 'nl'
       ? 'Ask anything: "login bug last month", "payments by alice"…'
-      : 'Search commits…   ( / )',
+      : 'Search commits…',
   );
   searchModeTooltip = computed(() =>
     this.state.searchMode() === 'nl'
@@ -678,7 +741,7 @@ export class ToolbarComponent implements OnDestroy {
     effect(() => {
       // keep local input in sync with external resets
       const f = this.state.filters();
-      this.searchValue.set(f.search ?? '');
+      if (!this.debounce) this.searchValue.set(f.search ?? '');
     });
     this.git
       .getCheckouts()
@@ -691,7 +754,7 @@ export class ToolbarComponent implements OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   onKeydown(ev: KeyboardEvent) {
-    if (ev.key === '/' && !isTyping(ev.target)) {
+    if (this.history() && ev.key === '/' && !isTyping(ev.target)) {
       ev.preventDefault();
       queueMicrotask(() => this.searchEl?.nativeElement.focus());
     }
@@ -741,6 +804,8 @@ export class ToolbarComponent implements OnDestroy {
   }
 
   clearFilters() {
+    if (this.debounce) clearTimeout(this.debounce);
+    this.debounce = null;
     this.state.patchFilters({
       branch: undefined,
       author: undefined,

@@ -27,6 +27,25 @@ describe('IndexStatusComponent polling', () => {
     }).compileComponents();
   });
 
+  it('exposes only relevant actions for an empty, built, running or unavailable index', () => {
+    fixture = TestBed.createComponent(IndexStatusComponent);
+    component = fixture.componentInstance;
+    const actions = () => {
+      fixture.detectChanges();
+      return Array.from(
+        fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
+        (b) => b.textContent?.trim(),
+      );
+    };
+    expect(actions()).toEqual(['Build']);
+    component.status.set({ ...status(false), total: 42 });
+    expect(actions()).toEqual(['Build', 'Rebuild']);
+    component.status.set(status(true));
+    expect(actions()).toEqual(['Cancel']);
+    component.status.set({ ...status(false), available: false });
+    expect(actions()).toEqual([]);
+  });
+
   it('does not poll an idle index and refreshes once after an action', fakeAsync(() => {
     fixture = TestBed.createComponent(IndexStatusComponent);
     component = fixture.componentInstance;
