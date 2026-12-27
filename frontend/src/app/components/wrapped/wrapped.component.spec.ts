@@ -5,7 +5,7 @@ import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { of } from 'rxjs';
 import { WrappedStats } from '../../models/git.models';
 import { GitService } from '../../services/git.service';
-import { WrappedCardRenderer } from '../../services/wrapped-card-renderer';
+import { WrappedCardRenderer, WRAPPED_TEMPLATES } from '../../services/wrapped-card-renderer';
 import {
   WrappedComponent,
   sanitizeFileNamePart,
@@ -309,38 +309,107 @@ describe('WrappedComponent', () => {
     expect(wrappedSocialUrl('bluesky', caption)).toContain(encodeURIComponent(caption));
     expect(sanitizeFileNamePart('widgets/core "beta"')).toBe('widgets-core-beta');
   });
-
-  function statsFixture(overrides: Partial<WrappedStats> = {}): WrappedStats {
-    return {
-      label: String(new Date().getFullYear()),
-      windowStart: '2026-01-01',
-      windowEnd: '2026-12-31',
-      totalCommits: 420,
-      totalAuthors: 7,
-      totalAdditions: 12000,
-      totalDeletions: 4000,
-      totalFilesTouched: 250,
-      nightOwlPercent: 18.5,
-      weekendWarriorPercent: 12,
-      topContributors: [
-        { author: 'Ada', email: 'ada@x.io', commits: 200, additions: 8000, deletions: 2000 },
-        { author: 'Linus', email: 'l@x.io', commits: 120, additions: 3000, deletions: 1500 },
-      ],
-      topFiles: [{ file: 'src/main.ts', commits: 40, churn: 900 }],
-      topWords: [{ word: 'refactor', count: 30 }],
-      superlatives: {
-        biggestCommit: {
-          hash: 'abc',
-          shortHash: 'abc1234',
-          subject: 'big change',
-          author: 'Ada',
-          churn: 1200,
-        },
-        busiestDay: { date: '2026-03-01', commits: 12 },
-        busiestHour: { hour: 23, commits: 40 },
-        longestStreakDays: 9,
-      },
-      ...overrides,
-    };
-  }
 });
+
+describe('WrappedCardRenderer', () => {
+  const cards = new WrappedCardRenderer();
+
+  for (const { id } of WRAPPED_TEMPLATES) {
+    it(`exports a decodable ${id} card with the repository and totals`, async () => {
+      const draw = spyOn(CanvasRenderingContext2D.prototype, 'fillText').and.callThrough();
+      const blob = await cards.toBlob(statsFixture(), 'widgets', {
+        template: id,
+        paletteId: 'forest',
+      });
+      expect(blob.type).toBe('image/png');
+      const bitmap = await createImageBitmap(blob);
+      const scale = Math.max(1, Math.min(2, window.devicePixelRatio));
+      expect(bitmap.width).toBe(Math.floor(1080 * scale));
+      expect(bitmap.height).toBe(Math.floor(1350 * scale));
+      bitmap.close();
+      const text = draw.calls.allArgs().map(([value]) => value);
+      expect(text).toContain('widgets');
+      expect(text).toContain('420');
+      expect(text).toContain(
+        { classic: 'TOP CONTRIBUTORS', minimal: 'streak', bold: 'night-owl commits' }[id],
+      );
+    });
+  }
+
+  it('previews empty years and falls back for obsolete preferences', () => {
+    const empty = statsFixture({
+      totalCommits: 0,
+      topContributors: [],
+      superlatives: { ...statsFixture().superlatives, busiestHour: null },
+    });
+    expect(cards.resolvePalette('old')).toEqual(cards.resolvePalette());
+    expect(cards.resolveTemplate('old')).toBe('classic');
+    const draw = spyOn(CanvasRenderingContext2D.prototype, 'fillText').and.callThrough();
+    for (const template of ['classic', 'minimal'] as const) {
+      expect(cards.toDataUrl(empty, 'widgets', { template })).toMatch(/^data:image\/png;base64,/);
+    }
+    const text = draw.calls.allArgs().map(([value]) => value);
+    expect(text).toContain('0');
+    expect(text).not.toContain('TOP CONTRIBUTOR');
+    expect(text.some((value) => value.includes('peak hour'))).toBeFalse();
+  });
+
+  it('fits long Unicode names without measuring every prefix or splitting a character', () => {
+    const draw = spyOn(CanvasRenderingContext2D.prototype, 'fillText').and.callThrough();
+    const measure = spyOn(CanvasRenderingContext2D.prototype, 'measureText').and.callThrough();
+    cards.toDataUrl(
+      statsFixture({ totalCommits: 1500, totalAdditions: 1200000 }),
+      '🚀'.repeat(512),
+    );
+    const text = draw.calls.allArgs().map(([value]) => value);
+    expect(text).toContain('1.5k');
+    expect(text).toContain('+1.2M');
+    expect(text.some((value) => /^(🚀)+…$/u.test(value))).toBeTrue();
+    expect(measure.calls.count()).toBeLessThan(20);
+  });
+
+  it('reports an unavailable canvas and failed PNG encoding', async () => {
+    spyOn(HTMLCanvasElement.prototype, 'toBlob').and.callFake((callback) => callback(null));
+    await expectAsync(cards.toBlob(statsFixture(), 'widgets')).toBeRejectedWithError(
+      'Canvas export failed',
+    );
+    spyOn(HTMLCanvasElement.prototype, 'getContext').and.returnValue(null);
+    expect(() => cards.toDataUrl(statsFixture(), 'widgets')).toThrowError(
+      '2D canvas context unavailable',
+    );
+  });
+});
+
+function statsFixture(overrides: Partial<WrappedStats> = {}): WrappedStats {
+  return {
+    label: String(new Date().getFullYear()),
+    windowStart: '2026-01-01',
+    windowEnd: '2026-12-31',
+    totalCommits: 420,
+    totalAuthors: 7,
+    totalAdditions: 12000,
+    totalDeletions: 4000,
+    totalFilesTouched: 250,
+    nightOwlPercent: 18.5,
+    weekendWarriorPercent: 12,
+    topContributors: [
+      { author: 'Ada', email: 'ada@x.io', commits: 200, additions: 8000, deletions: 2000 },
+      { author: 'Linus', email: 'l@x.io', commits: 120, additions: 3000, deletions: 1500 },
+    ],
+    topFiles: [{ file: 'src/main.ts', commits: 40, churn: 900 }],
+    topWords: [{ word: 'refactor', count: 30 }],
+    superlatives: {
+      biggestCommit: {
+        hash: 'abc',
+        shortHash: 'abc1234',
+        subject: 'big change',
+        author: 'Ada',
+        churn: 1200,
+      },
+      busiestDay: { date: '2026-03-01', commits: 12 },
+      busiestHour: { hour: 23, commits: 40 },
+      longestStreakDays: 9,
+    },
+    ...overrides,
+  };
+}

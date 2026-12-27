@@ -1,4 +1,4 @@
-import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { DiffFile } from '../../models/git.models';
 import { InsightsService } from '../../services/insights.service';
@@ -66,6 +66,63 @@ describe('DiffViewerComponent', () => {
     const fixture = create(diffFile('@@ -1 +1 @@\n-a\n+b'));
     const viewport = fixture.nativeElement.querySelector('.virtual-pre') as HTMLElement;
     expect(getComputedStyle(viewport).lineHeight).toBe('19px');
+  });
+
+  it('aligns uneven edits with empty cells and highlights only the changed words safely', () => {
+    const viewer = create(
+      diffFile('@@ -1,3 +1,2 @@\n-<b>old</b>\n-gone\n+<b>new</b>\n shared'),
+    ).componentInstance;
+    const { left, right } = viewer.splitLines();
+    expect(left.map((row) => row.type)).toEqual(['hunk', 'del', 'del', 'context']);
+    expect(right.map((row) => row.type)).toEqual(['hunk', 'add', 'empty', 'context']);
+    expect(left[3].no).toBe(3);
+    expect(right[3].no).toBe(2);
+    expect(viewer.renderSide(left[1])).toContain('<span class="word-changed">old</span>');
+    expect(viewer.renderSide(right[1])).toContain('&lt;b&gt;<span class="word-changed">new</span>');
+    expect(viewer.renderSide(right[2])).toBe('');
+  });
+
+  it('falls back to escaped text for expensive word comparisons and unknown file types', () => {
+    const viewer = create(null).componentInstance;
+    const line = '<tag> & '.repeat(200);
+    viewer.fileInput = {
+      ...diffFile(`@@ -1 +1,2 @@\n-${line}\n+${line}x\n+extra`),
+      file: 'notes.unknown',
+    };
+    const { left, right } = viewer.splitLines();
+    expect(left[2].type).toBe('empty');
+    expect(right[1].html).toBeUndefined();
+    expect(viewer.renderSide(right[1])).toEqual('&lt;tag&gt; &amp; '.repeat(200) + 'x');
+  });
+
+  it('collapses internal and trailing context, then restores the original line numbers', () => {
+    const viewer = create(
+      diffFile('@@ -1,14 +1,15 @@\n' + ' same\n'.repeat(9) + '+added\n' + ' end\n'.repeat(5)),
+    ).componentInstance;
+    const visible = viewer.visibleUnifiedLines().map((row) => row.text);
+    expect(visible).toContain('... 3 unchanged lines hidden ...');
+    expect(visible.at(-1)).toBe('... 2 unchanged lines hidden ...');
+    viewer.toggleCollapsed();
+    expect(viewer.visibleUnifiedLines().at(-1)).toEqual({
+      type: 'context',
+      text: 'end',
+      oldNo: 14,
+      newNo: 15,
+    });
+  });
+
+  it('ignores queued work after switching files and clearing the viewer', () => {
+    const queue: IdleRequestCallback[] = [];
+    spyOn(window, 'requestIdleCallback').and.callFake((cb) => queue.push(cb));
+    const viewer = create(
+      diffFile('@@ -0,0 +1,5001 @@\n' + '+old\n'.repeat(5001)),
+    ).componentInstance;
+    expect(queue.length).toBe(1);
+    viewer.fileInput = diffFile('@@ -0,0 +1 @@\n+new');
+    queue[0]({} as IdleDeadline);
+    expect(viewer.parsed().map((row) => row.text)).toEqual(['@@ -0,0 +1 @@', 'new']);
+    viewer.fileInput = null;
+    expect(viewer.parsed()).toEqual([]);
   });
 
   function diffFile(changes: string): DiffFile {

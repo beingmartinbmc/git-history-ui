@@ -470,11 +470,17 @@ export class WrappedCardRenderer {
 
   private truncate(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
     if (ctx.measureText(text).width <= maxWidth) return text;
-    let t = text;
-    while (t.length > 1 && ctx.measureText(`${t}…`).width > maxWidth) {
-      t = t.slice(0, -1);
+    // Search only at grapheme boundaries so the ellipsis never splits an emoji or accent.
+    const segments = new Intl.Segmenter().segment(text);
+    const boundaries = Array.from(segments, ({ index }) => index);
+    let low = 0;
+    let high = boundaries.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (ctx.measureText(`${text.slice(0, boundaries[mid])}…`).width <= maxWidth) low = mid;
+      else high = mid - 1;
     }
-    return `${t}…`;
+    return `${text.slice(0, boundaries[low])}…`;
   }
 
   private formatNumber(n: number): string {

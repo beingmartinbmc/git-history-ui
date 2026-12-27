@@ -22,6 +22,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - The Graph toggle makes room for wider diffs. History filters have a dedicated
   row. The index status stays below the workspace and shows only the actions
   available for the current index.
+- Git Wrapped fits long repository and contributor names with fewer canvas
+  measurements and keeps emoji and accented characters intact.
 - Commit and range listings collect status and line counts in one Git process.
   File names use NUL delimiters so tabs, newlines and arrows remain intact.
 - CI builds before running integration tests. The installed npm tarball must
