@@ -21,6 +21,16 @@ describe('DiffViewerComponent', () => {
     return fixture;
   }
 
+  it('keeps header-like edits and drops the trailing newline without losing blank context', () => {
+    const viewer = create(
+      diffFile('@@ -1,2 +1,2 @@\n--- before\n+++ after\n \n'),
+    ).componentInstance;
+    expect(viewer.parsed().map((row) => row.type)).toEqual(['hunk', 'del', 'add', 'context']);
+    expect(viewer.parsed()[3].oldNo).toBe(2);
+    viewer.fileInput = diffFile('--- a/other\n+++ b/other\n');
+    expect(viewer.parsed().map((row) => row.type)).toEqual(['meta', 'meta']);
+  });
+
   it('drops the in-flight summarize request when the file changes or the view is destroyed', () => {
     const fixture = create(diffFile('@@ -1 +1 @@\n-a\n+b'));
     fixture.componentInstance.onSummarize();

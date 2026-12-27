@@ -82,6 +82,25 @@ describe('CommitDetailComponent', () => {
     state = TestBed.inject(UiStateService);
   });
 
+  it('never renders metadata as a patch and retries only the failing file', () => {
+    state.commits.set([makeCommit('aaa')]);
+    const file = { file: 'a.ts', status: 'modified', additions: 1, deletions: 0 };
+    git.getDiffFiles.and.returnValue(of({ files: [file], totalLines: 1, isLarge: false }));
+    git.getDiffFile.and.returnValues(
+      throwError(() => ({ error: { error: 'Too large' } })),
+      of({ ...file, changes: '+ok' }),
+    );
+    state.selectHash('aaa');
+    fixture.detectChanges();
+    expect(component.activeFile()).toBeNull();
+    expect(component.patchError()).toBe('Too large');
+    component.retryPatch();
+    fixture.detectChanges();
+    expect(component.patchError()).toBe('');
+    expect(component.activeFile()?.changes).toBe('+ok');
+    expect(git.getDiffFiles).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores a stale impact response when a newer impact request is already in flight', () => {
     state.commits.set([makeCommit('aaa'), makeCommit('bbb')]);
     state.selectHash('aaa');

@@ -176,6 +176,7 @@ interface SideLine {
       }
       .header {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         align-items: center;
         padding: 0.58rem 0.85rem;
@@ -228,6 +229,7 @@ interface SideLine {
       }
       .stats {
         display: flex;
+        flex-wrap: wrap;
         gap: 0.5rem;
         align-items: center;
         font-family: var(--font-mono);
@@ -416,6 +418,7 @@ export class DiffViewerComponent implements AfterViewInit, OnDestroy {
     // immediate render. For large diffs we yield to the browser so the
     // first visible page renders fast and the remainder streams in
     // batches via requestIdleCallback / setTimeout.
+    this.inHunk = false;
     const lineCount = countLines(value.changes);
     if (lineCount < DiffViewerComponent.LARGE_DIFF_LINES) {
       this.parsed.set(this.parse(value.changes));
@@ -800,8 +803,6 @@ export class DiffViewerComponent implements AfterViewInit, OnDestroy {
       });
       state.oldNo++;
       state.newNo++;
-    } else if (line === '') {
-      out.push({ type: 'context', oldNo: state.oldNo, newNo: state.newNo, text: '' });
     }
   }
 }

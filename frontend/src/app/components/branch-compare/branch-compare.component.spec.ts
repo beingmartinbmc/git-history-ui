@@ -10,6 +10,8 @@ describe('BranchCompareComponent', () => {
   let fixture: ComponentFixture<BranchCompareComponent>;
   let component: BranchCompareComponent;
   let git: {
+    getBranches: jasmine.Spy;
+    getTags: jasmine.Spy;
     getRangeDiffFiles: jasmine.Spy;
     getRangeDiffFile: jasmine.Spy;
     createPortableLink: jasmine.Spy;
@@ -20,6 +22,8 @@ describe('BranchCompareComponent', () => {
 
   beforeEach(async () => {
     git = {
+      getBranches: jasmine.createSpy('getBranches').and.returnValue(of(['main'])),
+      getTags: jasmine.createSpy('getTags').and.returnValue(of(['v1.0.0'])),
       getRangeDiffFiles: jasmine.createSpy('getRangeDiffFiles').and.returnValue(of(listing())),
       getRangeDiffFile: jasmine
         .createSpy('getRangeDiffFile')
@@ -51,8 +55,109 @@ describe('BranchCompareComponent', () => {
     fixture = TestBed.createComponent(BranchCompareComponent);
     component = fixture.componentInstance;
     state = TestBed.inject(UiStateService);
-    state.branches.set(['main']);
-    state.tags.set(['v1.0.0']);
+  });
+
+  it('loads available refs on direct visits and swaps both sides', () => {
+    expect(state.branches()).toEqual(['main']);
+    expect(state.tags()).toEqual(['v1.0.0']);
+    component.fromRef = 'main';
+    component.toRef = 'v1.0.0';
+    component.swap();
+    expect(git.getRangeDiffFiles).toHaveBeenCalledOnceWith('v1.0.0', 'main');
+    expect(component.files()).toEqual([]);
+    expect(component.error()).toBeNull();
+  });
+
+  it('filters both rename paths and sorts churn without mutating the list or loading patches', () => {
+    const data = listing('a.ts', 'new/b.ts', 'c.ts');
+    data.files[1].oldFile = 'old/file.ts';
+    data.files[1].deletions = 7;
+    data.files[2].additions = 5;
+    git.getRangeDiffFiles.and.returnValue(of(data));
+    params.next(convertToParamMap({ from: 'main', to: 'HEAD' }));
+    component.sort.set('churn');
+    expect(component.visibleFiles().map((f) => f.file)).toEqual(['new/b.ts', 'c.ts', 'a.ts']);
+    expect(component.files()[0].file).toBe('a.ts');
+    component.filter.set(' OLD/ ');
+    expect(component.visibleFiles()).toEqual([data.files[1]]);
+    component.filter.set('missing');
+    expect(component.visibleFiles()).toEqual([]);
+    expect(component.totalAdditions()).toBe(7);
+    expect(component.totalDeletions()).toBe(7);
+    expect(git.getRangeDiffFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores URL echoes during loading and restores another file in the same range', () => {
+    const pending = new Subject<DiffFilesResponse>();
+    git.getRangeDiffFiles.and.returnValue(pending);
+    component.fromRef = 'main';
+    component.toRef = 'HEAD';
+    component.compare();
+    params.next(convertToParamMap({ from: 'main', to: 'HEAD' }));
+    pending.next(listing('a', 'b'));
+    params.next(convertToParamMap({ from: 'main', to: 'HEAD', activeFile: 'b' }));
+    component.openFile(component.files()[1]);
+    expect(component.activePath()).toBe('b');
+    expect(git.getRangeDiffFiles).toHaveBeenCalledTimes(1);
+    expect(git.getRangeDiffFile).toHaveBeenCalledTimes(2);
+    component.openFile(component.files()[0]);
+    expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(
+      [],
+      jasmine.objectContaining({ queryParams: { activeFile: 'a' } }),
+    );
+  });
+
+  it('clears old patches and totals when a comparison fails and retries the new range', () => {
+    git.getRangeDiffFiles.and.returnValues(
+      of(listing('a')),
+      throwError(() => new Error('failed')),
+      of(listing('b')),
+    );
+    params.next(convertToParamMap({ from: 'main', to: 'HEAD' }));
+    component.toRef = 'topic';
+    component.compare();
+    expect(component.error()).toBeTruthy();
+    expect(component.activeFile()).toBeNull();
+    expect(component.files()).toEqual([]);
+    expect(component.totalAdditions()).toBe(0);
+    component.downloadReport();
+    expect(git.getRangeReportMarkdown).not.toHaveBeenCalled();
+    component.retry();
+    expect(component.error()).toBeNull();
+    expect(component.activePath()).toBe('b');
+  });
+
+  it('binds report and link actions to the displayed range and surfaces errors', () => {
+    git.getRangeDiffFiles.and.returnValue(of(listing('a')));
+    params.next(convertToParamMap({ from: 'main', to: 'HEAD' }));
+    component.toRef = 'edited';
+    git.getRangeReportMarkdown.and.returnValue(throwError(() => new Error()));
+    component.copyMarkdownReport();
+    expect(git.getRangeReportMarkdown).toHaveBeenCalledWith('main', 'HEAD');
+    expect(component.notice()).toContain('report');
+    git.createPortableLink.and.returnValue(throwError(() => new Error()));
+    component.copyPortableLink();
+    expect(git.createPortableLink).toHaveBeenCalledWith({
+      view: 'compare',
+      from: 'main',
+      to: 'HEAD',
+      activeFile: 'a',
+    });
+    expect(component.notice()).toContain('link');
+  });
+
+  it('can retry a failed patch without loading the list again', () => {
+    git.getRangeDiffFiles.and.returnValue(of(listing('a')));
+    git.getRangeDiffFile.and.returnValues(
+      throwError(() => new Error()),
+      of(diff('a')),
+    );
+    params.next(convertToParamMap({ from: 'main', to: 'HEAD' }));
+    expect(component.fileError()).toBeTruthy();
+    component.retryFile();
+    expect(component.fileError()).toBeNull();
+    expect(component.activeFile()?.file).toBe('a');
+    expect(git.getRangeDiffFiles).toHaveBeenCalledTimes(1);
   });
 
   it('compares branch and tag refs without pre-resolving them to hashes', () => {

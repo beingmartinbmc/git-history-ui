@@ -220,14 +220,21 @@ interface DiffFileMetas {
               </div>
             </div>
           </details>
-          @defer (when activeFile()) {
-            <app-diff-viewer [fileInput]="activeFile()" />
-          } @placeholder {
-            <div class="defer-placeholder">
-              {{ activeFileLoading() ? 'Loading diff…' : 'Select a file to see its diff.' }}
+          @if (patchError(); as message) {
+            <div class="defer-error" role="alert">
+              {{ message }}
+              <button class="btn" (click)="retryPatch()">Retry</button>
             </div>
-          } @error {
-            <div class="defer-error">Diff viewer could not be displayed.</div>
+          } @else {
+            @defer (when activeFile()) {
+              <app-diff-viewer [fileInput]="activeFile()" />
+            } @placeholder {
+              <div class="defer-placeholder">
+                {{ activeFileLoading() ? 'Loading diff…' : 'Select a file to see its diff.' }}
+              </div>
+            } @error {
+              <div class="defer-error">Diff viewer could not be displayed.</div>
+            }
           }
         </section>
       </div>
@@ -341,7 +348,7 @@ interface DiffFileMetas {
       .split {
         flex: 1;
         display: grid;
-        grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+        grid-template-columns: clamp(180px, 32%, 300px) minmax(0, 1fr);
         grid-template-rows: minmax(0, 1fr);
         gap: 0.75rem;
         padding: 0.75rem;
@@ -857,6 +864,8 @@ export class CommitDetailComponent {
   /** Full diff (with patch body) for the currently selected file, loaded lazily. */
   activeFile = signal<DiffFile | null>(null);
   readonly activeFileLoading = signal(false);
+  readonly patchError = signal('');
+  private patchReload = signal(0);
 
   constructor() {
     let previousHash: string | null = null;
@@ -883,6 +892,8 @@ export class CommitDetailComponent {
     // Lazy-load the full diff when active file index changes
     effect(() => {
       const metas = this.fileMetas();
+      this.patchReload();
+      this.patchError.set('');
       const idx = Math.min(this.activeFileIndex(), metas.files.length - 1);
       const meta = metas.files[idx];
       const c = this.commit();
@@ -892,6 +903,7 @@ export class CommitDetailComponent {
         this.activeFileLoading.set(false);
         return;
       }
+      this.activeFile.set(null);
       this.activeFileLoading.set(true);
       this.diffSub = this.git.getDiffFile(c.hash, meta.file).subscribe({
         next: (f) => {
@@ -899,9 +911,8 @@ export class CommitDetailComponent {
           this.state.activeFilePath.set(f.file);
           this.activeFileLoading.set(false);
         },
-        error: () => {
-          this.activeFile.set(meta as unknown as DiffFile);
-          this.state.activeFilePath.set(meta.file);
+        error: (err) => {
+          this.patchError.set(err?.error?.error ?? 'Could not load this diff.');
           this.activeFileLoading.set(false);
         },
       });
@@ -951,6 +962,10 @@ export class CommitDetailComponent {
       this.state.activeFilePath.set(f.file);
       this.activeFileIndex.set(idx);
     }
+  }
+
+  retryPatch() {
+    this.patchReload.update((value) => value + 1);
   }
 
   retryFiles() {
