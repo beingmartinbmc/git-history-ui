@@ -33,7 +33,7 @@ export interface DiffFile {
 export interface DiffFileMeta {
   file: string;
   oldFile?: string;
-  status: string;
+  status: DiffFile['status'];
   additions: number;
   deletions: number;
 }
@@ -141,6 +141,8 @@ export class GitService {
   private refIndexCache: RefIndex | null = null;
   private countCache = new Map<string, CountCacheEntry>();
   private authorsCache: AuthorsCacheEntry | null = null;
+  // Keep only the last immutable listing for the patches opened from it.
+  private lastFiles?: { hash: string; byPath: Map<string, DiffFileMeta> };
   private repoCheckResult: boolean | null = null;
 
   constructor(repoPath: string = process.cwd()) {
@@ -149,6 +151,7 @@ export class GitService {
 
   /** Drop caches derived from refs; call when refs change. */
   clearCaches(): void {
+    this.lastFiles = undefined;
     this.refIndexCache = null;
     this.countCache.clear();
     this.authorsCache = null;
@@ -229,7 +232,7 @@ export class GitService {
 
     const revision = this.revisionArg(options);
     const filterArgs = this.buildFilterArgs(options);
-    const cacheKey = [revision, ...filterArgs].join(' ');
+    const cacheKey = JSON.stringify([revision, ...filterArgs]);
 
     const args = [
       'log',
@@ -284,7 +287,7 @@ export class GitService {
     }
     const revision = this.revisionArg(options);
     const filterArgs = this.buildFilterArgs(options);
-    const cacheKey = [revision, ...filterArgs].join(' ');
+    const cacheKey = JSON.stringify([revision, ...filterArgs]);
     return (
       this.getCachedTotal(cacheKey) ?? this.getTotalCount(cacheKey, filterArgs, revision, opts)
     );
@@ -477,105 +480,42 @@ export class GitService {
   }
 
   async getDiff(hash: string, opts: GitStreamOptions = {}): Promise<DiffFile[]> {
-    if (!isPlausibleHash(hash)) throw new Error('Invalid commit hash');
-
-    const parentsOut = await this.git(['log', '-1', '--pretty=format:%P', hash], opts);
-    const parents = parentsOut.trim().split(/\s+/).filter(Boolean);
-
-    let raw: string;
-    if (parents.length === 0) {
-      raw = await this.git(['diff-tree', '--root', '-r', '-p', '-M', '--no-color', hash], {
-        ...opts,
-        maxBuffer: 64 * 1024 * 1024
-      });
-    } else {
-      raw = await this.git(['diff', '-M', '--no-color', `${hash}^1`, hash], {
-        ...opts,
-        maxBuffer: 64 * 1024 * 1024
-      });
-    }
-
-    return parseUnifiedDiff(raw);
+    return this.readPatches(commitDiffArgs(hash), [], opts);
   }
 
-  /**
-   * Lightweight diff metadata (file list + stats) without patch bodies.
-   * Uses git diff-tree --numstat which is orders of magnitude cheaper than
-   * full diff parsing for large commits.
-   */
   async getDiffMeta(hash: string, opts: GitStreamOptions = {}): Promise<DiffMetadata> {
-    if (!isPlausibleHash(hash)) throw new Error('Invalid commit hash');
-
-    const parentsOut = await this.git(['log', '-1', '--pretty=format:%P', hash], opts);
-    const parents = parentsOut.trim().split(/\s+/).filter(Boolean);
-
-    // --name-status gives us per-file status (A/D/M/R/C) in newline-separated lines.
-    // --numstat gives us add\tdel\tfile per line. Both are cheap (no patch parsing).
-    // We combine them with a single --numstat --name-status call (git merges the output
-    // into one pass but prints numstat first, then a blank, then name-status).
-    // Safer to do two fast calls than parse merged output.
-    const numArgs =
-      parents.length === 0
-        ? ['diff-tree', '--root', '-r', '--numstat', '-M', '--no-color', hash]
-        : ['diff', '--numstat', '-M', '--no-color', `${hash}^1`, hash];
-    const raw = await this.git(numArgs, opts);
-
-    const statusArgs =
-      parents.length === 0
-        ? ['diff-tree', '--root', '-r', '--name-status', '-M', '--no-color', hash]
-        : ['diff', '--name-status', '-M', '--no-color', `${hash}^1`, hash];
-    const statusRaw = await this.git(statusArgs, opts);
-
-    return parseDiffMetadata(raw, statusRaw);
+    const meta = parseDiffMetadata(await this.git([...commitDiffArgs(hash), '--'], opts));
+    if (hash.length === 40) {
+      this.lastFiles = { hash, byPath: new Map(meta.files.map((file) => [file.file, file])) };
+    }
+    return meta;
   }
 
-  /** Full diff for a single file within a commit, avoiding parsing the entire patch. */
   async getDiffForFile(
     hash: string,
     filePath: string,
     opts: GitStreamOptions = {}
   ): Promise<DiffFile | null> {
-    if (!isPlausibleHash(hash)) throw new Error('Invalid commit hash');
     assertSafeRepoPath(filePath);
-
-    const parentsOut = await this.git(['log', '-1', '--pretty=format:%P', hash], opts);
-    const parents = parentsOut.trim().split(/\s+/).filter(Boolean);
-
-    const args =
-      parents.length === 0
-        ? ['diff-tree', '--root', '-r', '-p', '-M', '--no-color', hash, '--', filePath]
-        : ['diff', '-M', '--no-color', `${hash}^1`, hash, '--', filePath];
-    const raw = await this.git(args, { ...opts, maxBuffer: 64 * 1024 * 1024 });
-    const parsed = parseUnifiedDiff(raw);
-    return parsed[0] ?? null;
+    const entry =
+      this.lastFiles?.hash === hash
+        ? this.lastFiles.byPath.get(filePath)
+        : (await this.getDiffMeta(hash, opts)).files.find((f) => f.file === filePath);
+    return this.readFilePatch(commitDiffArgs(hash), entry, opts);
   }
 
   async getRangeDiff(from: string, to: string, opts: GitStreamOptions = {}): Promise<DiffFile[]> {
-    if (!isSafeRef(from) || !isSafeRef(to)) {
-      throw new Error('Invalid ref');
-    }
-    const raw = await this.git(['diff', '-M', '--no-color', from, to], {
-      ...opts,
-      maxBuffer: 64 * 1024 * 1024
-    });
-    return parseUnifiedDiff(raw);
+    return this.readPatches(rangeDiffArgs(from, to), [], opts);
   }
 
-  /** Changed-file list for a range, without patch bodies (lazy counterpart of getRangeDiff). */
   async getRangeDiffMeta(
     from: string,
     to: string,
     opts: GitStreamOptions = {}
   ): Promise<DiffMetadata> {
-    if (!isSafeRef(from) || !isSafeRef(to)) throw new Error('Invalid ref');
-    const [raw, statusRaw] = await Promise.all([
-      this.git(['diff', '--numstat', '-M', '--no-color', from, to], opts),
-      this.git(['diff', '--name-status', '-M', '--no-color', from, to], opts)
-    ]);
-    return parseDiffMetadata(raw, statusRaw);
+    return parseDiffMetadata(await this.git([...rangeDiffArgs(from, to), '--'], opts));
   }
 
-  /** Patch for one file of a range. A rename needs both paths, or git reports a plain add. */
   async getRangeDiffForFile(
     from: string,
     to: string,
@@ -586,20 +526,44 @@ export class GitService {
     const entry = (await this.getRangeDiffMeta(from, to, opts)).files.find(
       (f) => f.file === filePath
     );
+    return this.readFilePatch(rangeDiffArgs(from, to), entry, opts);
+  }
+
+  private async readFilePatch(
+    args: string[],
+    entry: DiffFileMeta | undefined,
+    opts: GitStreamOptions
+  ) {
     if (!entry) return null;
-    const raw = await this.git(
-      [
-        'diff',
-        '-M',
-        '--no-color',
-        from,
-        to,
-        '--',
-        ...(entry.oldFile ? [entry.oldFile, filePath] : [filePath])
-      ],
-      { ...opts, maxBuffer: 64 * 1024 * 1024 }
-    );
-    return parseUnifiedDiff(raw)[0] ?? null;
+    // A path-limited diff cannot detect a rename without both sides.
+    const filePath = entry.file;
+    const paths = entry.oldFile ? [entry.oldFile, filePath] : [filePath];
+    const patches = await this.readPatches(args, paths, opts);
+    return patches.find((f) => f.file === filePath) ?? null;
+  }
+
+  private async readPatches(
+    args: string[],
+    paths: string[],
+    opts: GitStreamOptions
+  ): Promise<DiffFile[]> {
+    const raw = await this.git(['--literal-pathspecs', ...args, '-p', '--', ...paths], {
+      ...opts,
+      maxBuffer: 64 * 1024 * 1024
+    });
+    if (!raw) return [];
+    // With -z, Git separates raw/numstat records from patch text by a second NUL.
+    const start = raw.indexOf('\0\0');
+    const typeChanges = new Set<number>();
+    const { files } = parseDiffMetadata(raw.slice(0, start), typeChanges);
+    const patches = raw.slice(start + 2).split(/(?<=\n)(?=diff --git )/);
+    let cursor = 0;
+    return files.map((file, i) => {
+      // A type change has one numstat entry but Git emits delete and add patches.
+      let changes = patches[cursor++];
+      if (typeChanges.has(i)) changes += patches[cursor++];
+      return { ...file, changes };
+    });
   }
 
   async getRangeMetadata(
@@ -609,9 +573,8 @@ export class GitService {
   ): Promise<DiffMetadata & { commits: Commit[]; commitCount: number }> {
     if (!isSafeRef(from) || !isSafeRef(to)) throw new Error('Invalid ref');
     const refs = await this.getRefIndex();
-    const [raw, statusRaw, logRaw, countRaw] = await Promise.all([
-      this.git(['diff', '--numstat', '-M', '--no-color', from, to], opts),
-      this.git(['diff', '--name-status', '-M', '--no-color', from, to], opts),
+    const [metadata, logRaw, countRaw] = await Promise.all([
+      this.getRangeDiffMeta(from, to, opts),
       this.git(
         ['log', '--max-count=100', `--pretty=format:${LOG_FORMAT}${RECORD_SEP}`, `${from}..${to}`],
         opts
@@ -619,7 +582,7 @@ export class GitService {
       this.git(['rev-list', '--count', `${from}..${to}`], opts)
     ]);
     return {
-      ...parseDiffMetadata(raw, statusRaw),
+      ...metadata,
       commits: this.parseLog(logRaw, refs),
       commitCount: Number.parseInt(countRaw.trim(), 10) || 0
     };
@@ -999,8 +962,11 @@ export class GitService {
   async pickaxeSearch(
     pattern: string,
     opts: GitOptions & { mode?: 'S' | 'G' } & GitStreamOptions = {}
-  ): Promise<Commit[]> {
-    if (!pattern || pattern.length > 500) throw new Error('Invalid search pattern');
+  ) {
+    if (!pattern || pattern.length > 500 || pattern.includes('\0'))
+      throw new Error('Invalid search pattern');
+    const page = clamp(opts.page ?? 1, 1, 1_000_000);
+    const pageSize = clamp(opts.pageSize ?? 100, 1, 100);
     const flag = opts.mode === 'G' ? '-G' : '-S';
     const filterArgs = this.buildFilterArgs(opts);
     const revision = this.revisionArg(opts);
@@ -1009,9 +975,9 @@ export class GitService {
     await this.streamRecords(
       [
         'log',
-        '--max-count=100',
-        flag,
-        pattern,
+        `--max-count=${pageSize + 1}`,
+        `--skip=${(page - 1) * pageSize}`,
+        flag + pattern,
         `--pretty=format:${LOG_FORMAT}${RECORD_SEP}`,
         revision,
         ...filterArgs
@@ -1019,7 +985,10 @@ export class GitService {
       (record) => commits.push(...this.parseLog(`${record}${RECORD_SEP}`, refs)),
       opts
     );
-    return commits;
+    const hasNext = commits.length > pageSize;
+    if (hasNext) commits.pop();
+    // Preserve the original page-local total without scanning the rest of history.
+    return { commits, total: commits.length, page, pageSize, hasNext };
   }
 
   /** List stash entries. */
@@ -1184,115 +1153,66 @@ function normalizeNumstatPath(file: string): string {
   return arrow >= 0 ? file.slice(arrow + 4) : file;
 }
 
-function parseDiffMetadata(raw: string, statusRaw: string): DiffMetadata {
-  const statusMap = new Map<string, { code: string; oldFile?: string }>();
-  for (const line of statusRaw.split('\n').filter(Boolean)) {
-    const match = line.match(/^([AMDRC])\d*\t(.+?)(?:\t(.+))?$/);
-    if (!match) continue;
-    const target = match[3] ?? match[2];
-    statusMap.set(target, { code: match[1], oldFile: match[3] ? match[2] : undefined });
-  }
+// Git emits status and line counts in the same order. NUL framing preserves
+// tabs, newlines and literal rename arrows without parsing human-readable paths.
+const DIFF_FLAGS = [
+  '--raw',
+  '--numstat',
+  '-z',
+  '-M',
+  '--no-color',
+  '--no-ext-diff',
+  '--submodule=short'
+];
 
-  const files: DiffFileMeta[] = [];
-  let totalLines = 0;
-  for (const line of raw.split('\n').filter(Boolean)) {
-    const match = line.match(/^(-|\d+)\t(-|\d+)\t(.+)$/);
-    if (!match) continue;
-    const binary = match[1] === '-' || match[2] === '-';
-    const additions = binary ? 0 : parseInt(match[1], 10);
-    const deletions = binary ? 0 : parseInt(match[2], 10);
-    let file = match[3];
-    let oldFile: string | undefined;
-    const rename = file.match(/^(.+?)\{(.+?) => (.+?)\}(.*)$|^(.+?) => (.+)$/);
-    if (rename) {
-      if (rename[5] !== undefined) {
-        oldFile = rename[5];
-        file = rename[6];
-      } else {
-        oldFile = rename[1] + rename[2] + rename[4];
-        file = rename[1] + rename[3] + rename[4];
-      }
-    }
-    const info = statusMap.get(file);
-    if (info?.oldFile) oldFile = info.oldFile;
-    const status =
-      binary || info?.code === undefined
-        ? binary
-          ? 'binary'
-          : 'modified'
-        : ({ A: 'added', D: 'deleted', R: 'renamed', C: 'copied', M: 'modified' }[info.code] ??
-          'modified');
-    files.push({ file, oldFile, status, additions, deletions });
-    totalLines += binary ? 1 : additions + deletions;
-  }
-  return { files, totalLines };
+function commitDiffArgs(hash: string) {
+  if (!isPlausibleHash(hash)) throw new Error('Invalid commit hash');
+  return [
+    'show',
+    '--format=',
+    '--no-show-signature',
+    '--root',
+    '--first-parent',
+    '-m',
+    ...DIFF_FLAGS,
+    hash
+  ];
 }
 
-function parseUnifiedDiff(raw: string): DiffFile[] {
-  const files: DiffFile[] = [];
-  if (!raw) return files;
+function rangeDiffArgs(from: string, to: string) {
+  if (!isSafeRef(from) || !isSafeRef(to)) throw new Error('Invalid ref');
+  return ['diff', ...DIFF_FLAGS, from, to];
+}
 
-  let current: DiffFile | null = null;
-  let currentLines: string[] = [];
+function parseDiffMetadata(raw: string, typeChanges?: Set<number>): DiffMetadata {
+  const records = raw.split('\0');
+  const files: DiffFileMeta[] = [];
+  let i = 0;
+  while (records[i]?.startsWith(':')) {
+    const header = records[i++];
+    const code = header[header.lastIndexOf(' ') + 1];
+    if (code === 'T') typeChanges?.add(files.length);
+    const oldFile = code === 'R' || code === 'C' ? records[i++] : undefined;
+    const file = records[i++];
+    const status =
+      ({ A: 'added', D: 'deleted', R: 'renamed', C: 'copied' } as const)[code] ?? 'modified';
+    files.push({ file, oldFile, status, additions: 0, deletions: 0 });
+  }
 
-  const flush = () => {
-    if (!current) return;
-    current.changes = currentLines.join('\n');
-    files.push(current);
-    current = null;
-    currentLines = [];
-  };
-
-  for (const line of raw.split('\n')) {
-    if (line.startsWith('diff --git ')) {
-      flush();
-      const match = line.match(/^diff --git a\/(.+?) b\/(.+?)$/);
-      const a = match?.[1];
-      const b = match?.[2];
-      current = {
-        file: b ?? a ?? '',
-        oldFile: a !== b ? a : undefined,
-        status: 'modified',
-        additions: 0,
-        deletions: 0,
-        changes: ''
-      };
-      currentLines = [line];
-    } else if (!current) {
-      continue;
-    } else if (line.startsWith('new file mode')) {
-      current.status = 'added';
-      currentLines.push(line);
-    } else if (line.startsWith('deleted file mode')) {
-      current.status = 'deleted';
-      currentLines.push(line);
-    } else if (line.startsWith('rename from ')) {
-      current.status = 'renamed';
-      current.oldFile = line.substring('rename from '.length);
-      currentLines.push(line);
-    } else if (line.startsWith('rename to ')) {
-      current.file = line.substring('rename to '.length);
-      currentLines.push(line);
-    } else if (line.startsWith('copy from ')) {
-      current.status = 'copied';
-      current.oldFile = line.substring('copy from '.length);
-      currentLines.push(line);
-    } else if (line.startsWith('Binary files')) {
-      current.status = 'binary';
-      currentLines.push(line);
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
-      current.additions++;
-      currentLines.push(line);
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
-      current.deletions++;
-      currentLines.push(line);
+  let totalLines = 0;
+  for (const file of files) {
+    const [added, deleted] = records[i++].split('\t', 2);
+    if (file.oldFile) i += 2; // numstat repeats both rename paths as separate records
+    if (added === '-') {
+      file.status = 'binary';
+      totalLines++;
     } else {
-      currentLines.push(line);
+      file.additions = Number(added);
+      file.deletions = Number(deleted);
+      totalLines += file.additions + file.deletions;
     }
   }
-  flush();
-
-  return files;
+  return { files, totalLines };
 }
 
 function parsePorcelainBlame(raw: string): BlameLine[] {

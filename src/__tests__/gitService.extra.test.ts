@@ -50,6 +50,113 @@ describe('GitService — extra coverage', () => {
     expect(renamed?.oldFile).toBe('alpha.ts');
   });
 
+  it('preserves the source path and unchanged lines in a lazy commit rename', async () => {
+    const file = await svc.getDiffForFile(h2, 'beta.ts');
+    expect(file).toMatchObject({ status: 'renamed', file: 'beta.ts', oldFile: 'alpha.ts' });
+    expect(file?.changes).toContain('+// trailing change');
+    expect(file?.changes).not.toContain('+// line 0');
+    expect(await svc.getDiffForFile(h2, 'alpha.ts')).toBeNull();
+  });
+
+  it('reads literal paths and counts lines resembling patch headers', async () => {
+    const temp = makeRepo();
+    try {
+      const service = new GitService(temp.dir);
+      const base = temp.commit('a.txt', 'before\n', 'root');
+      const file = '[a].txt';
+      temp.commit(file, '-- before\n', 'brackets');
+      temp.git(['mv', 'a.txt', 'other.txt']);
+      const head = temp.commit(file, '++ after\n', 'edit both');
+      const patch = await service.getDiffForFile(head, file);
+      expect(patch).toMatchObject({ file, additions: 1, deletions: 1, status: 'modified' });
+      expect(patch?.changes).toContain('+++ after');
+      expect((await service.getRangeDiffForFile(base, head, file))?.file).toBe(file);
+      expect(await service.getDiffForFile(head, '*.txt')).toBeNull();
+      expect((await service.getDiff(head)).find((f) => f.file === file)).toEqual(patch);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('uses one git invocation per listing and compares a merge against its first parent', async () => {
+    const temp = makeRepo();
+    try {
+      const service = new GitService(temp.dir);
+      const root = temp.commit('readme', 'hello', 'root');
+      temp.git(['checkout', '-qb', 'topic']);
+      temp.commit('src/a b/file.txt', 'hello', 'topic');
+      temp.git(['checkout', '-q', 'main']);
+      const base = temp.commit('main.txt', 'main', 'main');
+      temp.git(['merge', '-q', '--no-ff', 'topic', '-m', 'merge']);
+      const merge = temp.git(['rev-parse', 'HEAD']).trim();
+      const run = jest.spyOn(service as unknown as { git(args: string[]): Promise<string> }, 'git');
+      const meta = await service.getDiffMeta(merge);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(meta.files).toEqual([
+        expect.objectContaining({ file: 'src/a b/file.txt', status: 'added' })
+      ]);
+      expect(await service.getRangeDiffMeta(base, merge)).toEqual(meta);
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(await service.getDiff(merge)).toEqual(await service.getRangeDiff(base, merge));
+      expect(await service.getDiffForFile(merge, 'main.txt')).toBeNull();
+      expect((await service.getDiffForFile(root, 'readme'))?.status).toBe('added');
+      expect(await service.getRangeDiffMeta(root, root)).toEqual({ files: [], totalLines: 0 });
+      expect(await service.getRangeDiff(root, root)).toEqual([]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('round trips Git-quoted paths without treating literal arrows as renames', async () => {
+    const temp = makeRepo();
+    try {
+      const service = new GitService(temp.dir);
+      const name = process.platform === 'win32' ? 'file + spaces' : 'x => y\tnew\nline';
+      const hash = temp.commit(name, 'a\n', 'special name');
+      expect((await service.getDiffMeta(hash)).files[0]).toMatchObject({
+        file: name,
+        status: 'added'
+      });
+      expect((await service.getDiff(hash))[0].file).toBe(name);
+      expect((await service.getDiffForFile(hash, name))?.file).toBe(name);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('keeps both patches for a file type change in sync with following files', async () => {
+    const temp = makeRepo();
+    try {
+      const service = new GitService(temp.dir);
+      temp.commit('a', 'old', 'base');
+      const blob = temp.git(['rev-parse', 'HEAD:a']).trim();
+      temp.git(['update-index', '--add', '--cacheinfo', `120000,${blob},a`]);
+      temp.git(['update-index', '--add', '--cacheinfo', `100644,${blob},b`]);
+      temp.git(['commit', '-qm', 'type change']);
+      const hash = temp.git(['rev-parse', 'HEAD']).trim();
+      const [changed, added] = await service.getDiff(hash);
+      expect(changed.changes).toContain('deleted file mode');
+      expect(changed.changes).toContain('new file mode 120000');
+      expect(added.changes).toContain('diff --git a/b b/b');
+      expect(added.changes).not.toContain('a/a');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('reuses a full hash listing for file reads until the cache is cleared', async () => {
+    const service = new GitService(repo.dir);
+    const run = jest.spyOn(service as unknown as { git(args: string[]): Promise<string> }, 'git');
+    await service.getDiffMeta(h2);
+    const file = await service.getDiffForFile(h2, 'beta.ts');
+    expect(file?.oldFile).toBe('alpha.ts');
+    expect(await service.getDiffForFile(h2, 'missing')).toBeNull();
+    expect(run).toHaveBeenCalledTimes(2);
+    service.clearCaches();
+    expect(await service.getDiffForFile(h2, 'missing')).toBeNull();
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
   it('classifies deleted-file diffs', async () => {
     const diff = await svc.getDiff(h3);
     expect(diff.some((d) => d.status === 'deleted')).toBe(true);
@@ -210,6 +317,12 @@ describe('GitService — extra coverage', () => {
     repo.git(['remote', 'add', 'origin', 'git@github.com:acme/widgets.git']);
     const remote = await svc.getRemoteUrl();
     expect(remote).toContain('acme/widgets');
+  });
+
+  it('keeps argument boundaries in the count cache', async () => {
+    const service = new GitService(repo.dir);
+    expect(await service.countCommits({ author: 'Tester', file: 'alpha.ts' })).toBeGreaterThan(0);
+    expect(await service.countCommits({ author: 'Tester -- alpha.ts' })).toBe(0);
   });
 
   it('caches commit counts within a short window', async () => {

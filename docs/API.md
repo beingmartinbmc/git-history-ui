@@ -40,7 +40,7 @@ is active, `/api/search`, `/api/summarize-diff`, and
 | `GET` | `/api/authors/details` | — | Distinct author name/email identities for exact Wrapped filtering. |
 | `GET` | `/api/stashes` | — | List `git stash` entries. |
 | `GET` | `/api/reflog` | `limit` (default 50, max 200) | Recent `git reflog` entries. |
-| `GET` | `/api/pickaxe` | `pattern` (required), `mode` (`S` or `G`), `author`, `since`, `until`, `file`, `branch` | Code-content search using `git log -S` for strings or `git log -G` for regexes; this route always uses Git rather than SQLite. |
+| `GET` | `/api/pickaxe` | `pattern` (required), `mode` (`S` or `G`), `author`, `since`, `until`, `file`, `branch` | Searches changes in literal counts (`S`) or changed lines matching a Git regex (`G`). Optional `page` starts at 1 and `pageSize` defaults to 100 (max 100). Returns `commits`, page-local `total`, `page`, `pageSize` and `hasNext`. Patterns are limited to 500 characters. |
 | `GET` | `/api/report/:hash` | `format=json|markdown` | Schema-versioned, metadata-only commit investigation report. |
 | `GET` | `/api/report` | `from`, `to`, `format=json|markdown` | Schema-versioned, metadata-only range investigation report. |
 

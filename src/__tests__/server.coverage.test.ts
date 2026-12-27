@@ -98,6 +98,48 @@ describe('HTTP server — additional endpoint coverage', () => {
     expect(r.body.commits.length).toBeGreaterThan(0);
   });
 
+  it('pages matching lines with lookahead and supports scope filters', async () => {
+    const query = new URLSearchParams({
+      pattern: 'const x = [12]',
+      mode: 'G',
+      file: 'src/app.ts',
+      author: 'Tester',
+      branch: 'main',
+      since: '2000-01-01',
+      until: '2099-01-01',
+      pageSize: '1'
+    });
+    const search = async (page: number) =>
+      (await request({ url: `${url}/api/pickaxe?${query}&page=${page}` })).body;
+    expect(await search(1)).toMatchObject({
+      commits: [{ hash: hash2 }],
+      total: 1,
+      page: 1,
+      pageSize: 1,
+      hasNext: true
+    });
+    expect(await search(2)).toMatchObject({ commits: [{ hash: _hash1 }], hasNext: false });
+    expect(await search(3)).toMatchObject({ commits: [], total: 0, hasNext: false });
+    query.set('file', 'other.ts');
+    expect((await search(1)).commits).toEqual([]);
+  });
+
+  it('distinguishes changed counts from changed lines', async () => {
+    const r = await request({ url: `${url}/api/pickaxe?pattern=const%20x&mode=S` });
+    expect(r.body.commits.map((c: { hash: string }) => c.hash)).toEqual([_hash1]);
+    expect(r.body.pageSize).toBe(100);
+  });
+
+  it.each([
+    'pattern=%5B&mode=G',
+    'pattern=%00',
+    'pattern=' + 'x'.repeat(501),
+    'pattern=x&branch=--all',
+    'pattern=x&file=../bad'
+  ])('rejects invalid code search input %s', async (query) => {
+    expect((await request({ url: `${url}/api/pickaxe?${query}` })).status).toBe(400);
+  });
+
   it('GET /api/pickaxe mode=G uses regex mode', async () => {
     const r = await request({ url: `${url}/api/pickaxe?pattern=const&mode=G` });
     expect(r.status).toBe(200);

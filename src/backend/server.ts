@@ -440,7 +440,7 @@ export async function startServer(
     })
   );
 
-  // Lazy diff: file metadata via git diff-tree --numstat (no patch parsing)
+  // Lazy diff: file metadata via Git raw status and numstat (no patch parsing)
   app.get(
     '/api/diff/:hash/files',
     wrap(async (req, res) => {
@@ -865,8 +865,10 @@ export async function startServer(
         return;
       }
       const mode = stringParam(req.query.mode) === 'G' ? 'G' : 'S';
-      const commits = await gitService.pickaxeSearch(pattern, {
-        mode: mode as 'S' | 'G',
+      const result = await gitService.pickaxeSearch(pattern, {
+        mode,
+        page: numberParam(req.query.page, 1),
+        pageSize: numberParam(req.query.pageSize, 100),
         author: stringParam(req.query.author),
         since: stringParam(req.query.since),
         until: stringParam(req.query.until),
@@ -874,7 +876,7 @@ export async function startServer(
         branch: stringParam(req.query.branch),
         signal: requestAbortSignal(req)
       });
-      res.json({ commits, total: commits.length });
+      res.json(result);
     })
   );
 
@@ -1017,6 +1019,7 @@ export async function startServer(
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.destroyed) return; // A cancelled request has no client left to receive an error.
     if (err instanceof NotARepositoryError) {
       res.status(400).json({ error: err.message });
       return;
@@ -1230,7 +1233,7 @@ function httpStatusForError(message: string, err?: unknown): number {
   if (/timed out/.test(m)) return 504;
   if (/maxbuffer/.test(m)) return 413;
   if (
-    /invalid (commit )?hash|invalid branch|invalid ref|invalid path|invalid date|invalid preset/.test(
+    /invalid (commit )?hash|invalid branch|invalid ref|invalid path|invalid date|invalid preset|invalid search pattern|invalid regex/.test(
       m
     )
   )
