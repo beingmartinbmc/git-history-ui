@@ -29,6 +29,21 @@ npx git-history-ui@latest demo
 The demo builds a deterministic, network-free repository in your OS temporary
 directory.
 
+## Try the new review tools
+
+Start the demo, then open **Code search** and look for `timeoutMs`. Select the
+matching commit to inspect the patch. The **Literal text** option finds changes
+in the number of occurrences. **Regular expression** matches lines that Git
+added or removed. You can narrow either search by branch, path, author and
+date. The URL includes your pattern and filters, so check it before sharing.
+
+Open **Compare**, choose `feature/timeline` as the base and `main` as the head,
+and filter for `core.ts`. The result shows its new path, `src/domain/orbit.ts`.
+Sort by **Most changes** to start with the largest edits, or swap the refs to
+review the reverse patch. Reloading the page keeps the selected file.
+
+On desktop, use **Graph** in History to hide the graph for a wider patch view.
+
 ## Why not `git log`, gitk, or GitLens?
 
 - **No editor required.** It's a browser UI, so it behaves identically whether
@@ -90,7 +105,7 @@ to that provider. No analytics or project-operated cloud service is involved.
 - **Unified & split diffs** with `highlight.js`, collapse-unchanged
   blocks, side-by-side scroll-sync, and intra-line word highlighting.
 - **Lazy diff loading.** Commit detail fetches file metadata first
-  (`git diff-tree --numstat`), then the full patch only for the file
+  (`git show --raw --numstat -z`), then the full patch only for the file
   you have open — large commits stay responsive.
 - **Code-content search (pickaxe).** Find every commit that added or
   removed a specific string or regex (`git log -S` / `-G`), scoped by
@@ -337,7 +352,7 @@ steps:
   - uses: actions/checkout@v4
     with:
       fetch-depth: 0
-  - uses: beingmartinbmc/git-history-ui@v5.6.0
+  - uses: beingmartinbmc/git-history-ui@v6.0.0
     with:
       format: markdown
 ```

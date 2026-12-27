@@ -54,14 +54,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Build CLI and UI before integration tests
+        run: npm run build
+
       - name: Test with coverage gate (backend, extension, and action helpers)
         run: npm test -- --ci --coverage
 
       - name: Test (frontend)
         run: npm run --prefix frontend test -- --watch=false --browsers=ChromeHeadless
-
-      - name: Build
-        run: npm run build
 
       - name: Smoke PR impact action logic
         run: npm run smoke:action
@@ -91,11 +91,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test backend
-        run: npm test -- --ci --runInBand
-
       - name: Build backend
         run: npm run build:backend
+
+      - name: Test backend
+        run: npm test -- --ci --runInBand
 
   docker:
     name: Build Docker image

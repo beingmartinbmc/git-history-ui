@@ -6,6 +6,37 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-27
+
+### Added
+
+- Search code history in the browser with Git literal or regex matching,
+  branch, path, author and date filters, paged results and commit links.
+- Review changes in Compare with a searchable file list, rename-aware filtering,
+  churn sorting, a swap button and links that reopen the selected patch.
+- The pickaxe API supports paging and returns `hasNext`. Existing clients
+  still receive the newest 100 matches by default and a page-local `total`.
+
+### Changed
+
+- The Graph toggle makes room for wider diffs. History filters have a dedicated
+  row. The index status stays below the workspace and shows only the actions
+  available for the current index.
+- Commit and range listings collect status and line counts in one Git process.
+  File names use NUL delimiters so tabs, newlines and arrows remain intact.
+- CI builds before running integration tests. The installed npm tarball must
+  serve the frontend, search the demo and return matching patches without SQLite.
+
+### Fixed
+
+- File patches preserve renames, literal paths and edits resembling diff headers.
+  Failed patches can be retried without fetching the file list again.
+- Compare loads refs on direct visits, clears stale results after failures and
+  exports the displayed range even if the selectors have been edited.
+- Cache keys distinguish filter arguments, and ranges containing HEAD expire
+  like other moving refs.
+- Updated semver and parse5 to resolve production dependency advisories.
+
 ## [5.6.0] - 2026-11-07
 
 ### Added

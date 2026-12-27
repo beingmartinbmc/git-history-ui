@@ -42,17 +42,18 @@ jobs:
           npm run audit:prod
           npm run audit:frontend:prod
 
-      - name: Lint, typecheck, and test
+      - name: Lint, typecheck, build and test
         run: |
           npm run lint
           npm run typecheck
-          npm test -- --ci
+          npm run format:check
+          npm run build
+          npm test -- --ci --coverage
           npm run --prefix frontend test -- --watch=false --browsers=ChromeHeadless
 
-      - name: Build and smoke
+      - name: Smoke test the built package
         id: smoke
         run: |
-          npm run build
           npm run smoke:action
           package="$(bash scripts/smoke-pack.sh)"
           echo "package=$package" >> "$GITHUB_OUTPUT"

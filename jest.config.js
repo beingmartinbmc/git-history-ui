@@ -1,9 +1,9 @@
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
-  // Most suites spawn git subprocesses (up to 4 each); one worker per core
-  // oversubscribes the CPU and makes the wall-clock budgets in performance.test.ts flaky.
-  maxWorkers: '50%',
+  // Each suite can start four Git processes. Keep slower CI runners at half
+  // their cores and cap fan-out on larger machines to avoid test timeouts.
+  maxWorkers: Math.min(4, Math.max(1, Math.floor(require('node:os').availableParallelism() / 2))),
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.test.ts', '**/?(*.)+(spec|test).ts'],
   testPathIgnorePatterns: [

@@ -26,7 +26,8 @@ describe('cli', () => {
       timeout: 10_000
     });
     expect(result.status).toBe(0);
-    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'));
+    expect(result.stdout.trim()).toBe(pkg.version);
   });
 
   maybe('--help exits 0 and lists growth-loop subcommands', () => {

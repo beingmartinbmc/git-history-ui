@@ -40,7 +40,7 @@ diff/history data are sent to that provider.
 
 ## Version
 
-Current: **v5.6.0**
+Current: **v6.0.0**
 
 ## License
 

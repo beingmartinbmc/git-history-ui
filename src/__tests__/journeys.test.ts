@@ -128,7 +128,16 @@ describe('journeys', () => {
         boot = await startServer(0, '127.0.0.1', { cwd: repo.dir, llm: { provider: 'heuristic' } });
         const origin = `http://127.0.0.1:${(boot.server.address() as net.AddressInfo).port}`;
 
-        for (const route of ['/timeline', `/?commit=${hash}`, '/compare', '/file-history']) {
+        for (const route of [
+          '/timeline',
+          `/?commit=${hash}`,
+          '/compare',
+          '/file/a.txt',
+          '/code?pattern=a',
+          '/insights',
+          '/wrapped',
+          '/stash'
+        ]) {
           const res = await fetch(`${origin}${route}`);
           expect(res.status).toBe(200);
           expect(res.headers.get('content-type')).toMatch(/text\/html/);
